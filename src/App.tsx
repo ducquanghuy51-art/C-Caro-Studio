@@ -641,11 +641,11 @@ export default function App() {
               </div>
             </div>
 
-            {/* Top-Right Requested Action Row: Âm thanh, Tạm dừng/Tiếp tục, Chơi lại từ đầu, Chơi ván mới */}
+            {/* Top-Right Compact Action Row: Âm thanh, Tạm dừng/Tiếp tục, Chơi lại, Ván mới */}
             <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
               {/* 1. Âm thanh (Mute button + inline volume slider) */}
               <div
-                className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl shadow-lg flex items-center gap-2 shrink-0"
+                className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-full shadow-lg flex items-center gap-2 shrink-0"
                 style={{
                   backgroundColor: theme.uiSurface,
                   border: `1px solid ${theme.uiBorder}`,
@@ -662,7 +662,7 @@ export default function App() {
                   title={muted ? 'Bật âm thanh (M)' : 'Tắt âm thanh (M)'}
                   aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
                   className="flex items-center justify-center transition-opacity hover:opacity-80 cursor-pointer shrink-0"
-                  style={{ color: muted || volume <= 0.01 ? theme.uiTextMuted : theme.uiAccent }}
+                  style={{ color: muted || volume <= 0.01 ? theme.uiTextMuted : theme.uiText }}
                 >
                   {muted || volume <= 0.01 ? (
                     <VolumeX className="w-4 h-4" />
@@ -698,7 +698,7 @@ export default function App() {
                   handleTogglePause();
                 }}
                 aria-label={phase === 'paused' ? 'Tiếp tục ván đấu' : 'Tạm dừng ván đấu'}
-                className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl shadow-lg flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                className="h-9 sm:h-10 px-2.5 sm:px-4 rounded-full shadow-lg flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                 style={{
                   backgroundColor: phase === 'paused' ? theme.uiAccent : theme.uiSurface,
                   color: phase === 'paused' ? theme.uiAccentText : theme.uiText,
@@ -718,7 +718,7 @@ export default function App() {
                 )}
               </button>
 
-              {/* 3. Chơi lại từ đầu (Restart current match immediately) */}
+              {/* 3. Chơi lại (Restart current match immediately) */}
               <button
                 type="button"
                 tabIndex={-1}
@@ -727,8 +727,8 @@ export default function App() {
                   handleRestartMatch();
                 }}
                 title="Đánh lại ván hiện tại từ nước đầu tiên"
-                aria-label="Chơi lại từ đầu"
-                className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl shadow-lg flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                aria-label="Chơi lại"
+                className="h-9 sm:h-10 px-2.5 sm:px-4 rounded-full shadow-lg flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                 style={{
                   backgroundColor: theme.uiSurface,
                   color: theme.uiText,
@@ -736,10 +736,10 @@ export default function App() {
                 }}
               >
                 <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden md:inline">Chơi lại từ đầu</span>
+                <span className="hidden md:inline">Chơi lại</span>
               </button>
 
-              {/* 4. Chơi ván mới (Return to setup for a brand-new game) */}
+              {/* 4. Ván mới (Return to setup for a brand-new game) */}
               <button
                 type="button"
                 tabIndex={-1}
@@ -748,8 +748,8 @@ export default function App() {
                   handleReturnTitle();
                 }}
                 title="Chọn chế độ, trình độ AI và luật chơi cho ván mới"
-                aria-label="Chơi ván mới"
-                className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl shadow-lg flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                aria-label="Ván mới"
+                className="h-9 sm:h-10 px-2.5 sm:px-4 rounded-full shadow-lg flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                 style={{
                   backgroundColor: theme.uiSurface,
                   color: theme.uiText,
@@ -757,7 +757,7 @@ export default function App() {
                 }}
               >
                 <PlusCircle className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden md:inline">Chơi ván mới</span>
+                <span className="hidden md:inline">Ván mới</span>
               </button>
             </div>
           </div>
