@@ -38,6 +38,13 @@ import type {
   ViewportRect,
 } from './game/types';
 import { CaroScene3D } from './three/CaroScene3D';
+import { App as NativeApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { useTouchLayout } from './platform/layout';
+import { MobileCaro, type MobilePanel } from './components/MobileCaro';
+import { feedback } from './platform/feedback';
+import { readSession, writeSession, readOptions, writeOptions, readRecords, saveRecord, newMatchId,
+  type CaroOptions, type CaroRecord, type CaroSession } from './platform/caroSession';
 
 type ScreenPhase = 'title' | 'playing' | 'paused' | 'gameover';
 
@@ -52,6 +59,14 @@ function loadSavedPreference<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
+  const touchLayout = useTouchLayout();
+  const [restored] = useState(readSession);
+  const [savedOptions] = useState(readOptions);
+  const [records, setRecords] = useState<CaroRecord[]>(readRecords);
+  const [mobilePanel, setMobilePanel] = useState<MobilePanel>(null);
+  const [hasSaved, setHasSaved] = useState(!!restored && !restored.game.win && restored.game.currentIndex >= 0);
+  const matchIdRef = useRef(restored?.id ?? newMatchId());
+  const sessionRef = useRef<CaroSession | null>(restored);
   // Query parameter support (?autostart=1, optional ?mode=pvp)
   const initialQuery = (() => {
     if (typeof window === 'undefined') {
@@ -66,14 +81,14 @@ export default function App() {
   })();
 
   const [phase, setPhase] = useState<ScreenPhase>(initialQuery.autostart ? 'playing' : 'title');
-  const [setupMode, setSetupMode] = useState<GameMode>(initialQuery.mode);
-  const [setupDifficulty, setSetupDifficulty] = useState<AIDifficulty>('medium');
-  const [setupRule, setSetupRule] = useState<GameRule>(initialQuery.rule);
+  const [setupMode, setSetupMode] = useState<GameMode>(initialQuery.autostart ? initialQuery.mode : savedOptions.mode);
+  const [setupDifficulty, setSetupDifficulty] = useState<AIDifficulty>(savedOptions.difficulty);
+  const [setupRule, setSetupRule] = useState<GameRule>(initialQuery.autostart ? initialQuery.rule : savedOptions.rule);
 
   const [gameState, setGameState] = useState<GameState>(() =>
-    createInitialGameState({
+    (!initialQuery.autostart && restored?.game) || createInitialGameState({
       mode: initialQuery.mode,
-      difficulty: 'medium',
+      difficulty: savedOptions.difficulty,
       rule: initialQuery.rule,
       aiPlayer: 'O',
     }),
@@ -104,7 +119,7 @@ export default function App() {
 
   // AI worker status & match timer
   const [aiThinking, setAiThinking] = useState<boolean>(false);
-  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(restored?.seconds ?? 0);
   const [viewport, setViewport] = useState<ViewportRect>({
     centerX: 0,
     centerY: 0,
@@ -159,6 +174,24 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [phase, gameState.win]);
 
+  useEffect(() => { writeOptions({mode: setupMode, difficulty: setupDifficulty, rule: setupRule}); },
+    [setupMode, setupDifficulty, setupRule]);
+  const lastSavedGame = useRef<GameState | null>(null);
+  if (phase !== 'title') sessionRef.current = {version: 1, id: matchIdRef.current, game: gameState, seconds: elapsedSeconds};
+  useEffect(() => {
+    if (phase === 'title' || !sessionRef.current) return;
+    if (lastSavedGame.current !== gameState || elapsedSeconds % 5 === 0 || phase !== 'playing') {
+      writeSession(sessionRef.current); lastSavedGame.current = gameState;
+    }
+    setHasSaved(!gameState.win && gameState.currentIndex >= 0);
+  }, [gameState, phase, elapsedSeconds]);
+  useEffect(() => {
+    if (!gameState.win || phase === 'title') return;
+    setRecords(saveRecord({id: matchIdRef.current, winner: gameState.win.winner,
+      moves: gameState.currentIndex + 1, seconds: elapsedSeconds, mode: gameState.mode,
+      rule: gameState.rule, finishedAt: new Date().toISOString()}));
+  }, [gameState.win, phase, elapsedSeconds]);
+
   // Core move executor (used by human clicks and AI worker responses)
   const commitMove = useCallback((x: number, y: number) => {
     const cur = stateRef.current;
@@ -166,9 +199,11 @@ export default function App() {
     if (!next) return;
 
     setGameState(next);
+    if (Capacitor.isNativePlatform()) feedback('place');
     caroAudio.playPlace(themeIdRef.current, pieceStyleRef.current);
 
     if (next.win) {
+      feedback(next.mode === 'ai' && next.win.winner === next.aiPlayer ? 'loss' : 'win');
       caroAudio.playVictory();
       setVictoryModalDismissed(false);
       // Brief 0.55s beat so player enjoys the laser beam & confetti before victory modal opens
@@ -269,7 +304,7 @@ export default function App() {
   // Mount Three.js WebGL scene ONCE on an isolated container ref
   useEffect(() => {
     const container = canvasMountRef.current;
-    if (!container) return;
+    if (touchLayout || !container) return;
 
     const scene = new CaroScene3D(container, {
       onCellClick: (x, y) => {
@@ -294,7 +329,7 @@ export default function App() {
       scene.dispose();
       sceneRef.current = null;
     };
-  }, [commitMove]);
+  }, [commitMove, touchLayout]);
 
   // Push discrete state updates into Three.js controller (never tears down WebGL)
   useEffect(() => {
@@ -332,32 +367,33 @@ export default function App() {
     cameraMode,
     autoFit,
     aiThinking,
+    touchLayout,
   ]);
 
   // Actions
-  const handleStartGame = useCallback(() => {
-    aiReqIdRef.current++;
-    setAiThinking(false);
-    setVictoryModalDismissed(false);
-    setElapsedSeconds(0);
-    setAutoFit(true);
-    setGameState(
-      createInitialGameState({
-        mode: setupMode,
-        difficulty: setupDifficulty,
-        rule: setupRule,
-        aiPlayer: 'O',
-      }),
-    );
+  const startWithOptions = useCallback((options: CaroOptions) => {
+    aiReqIdRef.current++; matchIdRef.current = newMatchId();
+    setSetupMode(options.mode); setSetupDifficulty(options.difficulty); setSetupRule(options.rule);
+    setAiThinking(false); setVictoryModalDismissed(false); setElapsedSeconds(0); setAutoFit(true);
+    setGameState(createInitialGameState({...options, aiPlayer: 'O'}));
+    setHasSaved(false); setMobilePanel(null); setPhase('playing');
     document.body.dataset.state = 'playing';
-    setPhase('playing');
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-  }, [setupMode, setupDifficulty, setupRule]);
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }, []);
+  const handleStartGame = useCallback(() => {
+    startWithOptions({mode: setupMode, difficulty: setupDifficulty, rule: setupRule});
+  }, [startWithOptions, setupMode, setupDifficulty, setupRule]);
+  const handleResumeGame = useCallback(() => {
+    const s = sessionRef.current;
+    if (!s || s.game.win) return;
+    setGameState(s.game); setElapsedSeconds(s.seconds); matchIdRef.current = s.id;
+    setSetupMode(s.game.mode); setSetupDifficulty(s.game.difficulty); setSetupRule(s.game.rule);
+    setMobilePanel(null); setPhase('playing'); setAutoFit(true);
+  }, []);
 
   const handleRestartMatch = useCallback(() => {
     aiReqIdRef.current++;
+    matchIdRef.current = newMatchId();
     setAiThinking(false);
     setVictoryModalDismissed(false);
     setElapsedSeconds(0);
@@ -375,6 +411,8 @@ export default function App() {
   }, []);
 
   const handleReturnTitle = useCallback(() => {
+    if (sessionRef.current) writeSession(sessionRef.current);
+    setMobilePanel(null);
     aiReqIdRef.current++;
     setAiThinking(false);
     setHistoryOpen(false);
@@ -456,8 +494,35 @@ export default function App() {
     setPieceColors((prev) => ({ ...prev, [side]: hex }));
   }, []);
 
+  const backRef = useRef<() => void>(() => {});
+  backRef.current = () => {
+    if (mobilePanel) setMobilePanel(null);
+    else if (historyOpen || customizeOpen) { setHistoryOpen(false); setCustomizeOpen(false); }
+    else if (phaseRef.current === 'playing') setPhase('paused');
+    else if (phaseRef.current !== 'title') handleReturnTitle();
+    else if (Capacitor.isNativePlatform()) void NativeApp.exitApp();
+  };
+  useEffect(() => {
+    const suspend = () => {
+      if (phaseRef.current === 'title') return;
+      if (sessionRef.current) writeSession(sessionRef.current);
+      if (phaseRef.current === 'playing') setPhase('paused');
+    };
+    const visibility = () => { if (document.hidden) suspend(); };
+    document.addEventListener('visibilitychange', visibility);
+    const listeners = Capacitor.isNativePlatform() ? [
+      NativeApp.addListener('appStateChange', ({isActive}) => { if (!isActive) suspend(); }),
+      NativeApp.addListener('backButton', () => backRef.current()),
+    ] : [];
+    return () => {
+      document.removeEventListener('visibilitychange', visibility);
+      listeners.forEach(p => { void p.then(h => h.remove()); });
+    };
+  }, []);
+
   // Keyboard shortcuts
   useEffect(() => {
+    if (touchLayout) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
@@ -514,6 +579,7 @@ export default function App() {
     phase,
     historyOpen,
     customizeOpen,
+    touchLayout,
     gameState.mode,
     handleStartGame,
     handleToggleMute,
@@ -560,6 +626,18 @@ export default function App() {
         ? 'AI Trung bình'
         : 'AI Cao thủ';
 
+  if (touchLayout) return <MobileCaro phase={phase} game={gameState}
+    options={{mode: setupMode, difficulty: setupDifficulty, rule: setupRule}}
+    theme={theme} themeId={themeId} colors={pieceColors} seconds={elapsedSeconds}
+    muted={muted} volume={volume} hasSaved={hasSaved} records={records} aiThinking={aiThinking} panel={mobilePanel}
+    onPanel={setMobilePanel} onOptions={v => {setSetupMode(v.mode); setSetupDifficulty(v.difficulty); setSetupRule(v.rule);}}
+    onStart={startWithOptions} onResume={handleResumeGame}
+    onPlace={(x,y) => { const g = stateRef.current;
+      if (phaseRef.current === 'playing' && !g.win && !(g.mode === 'ai' && g.currentTurn === g.aiPlayer)) commitMove(x,y); }}
+    onUndo={handleUndo} onJump={handleJumpToMove} onPause={handleTogglePause} onHome={handleReturnTitle}
+    onInspect={() => setPhase('playing')} onMute={handleToggleMute} onVolume={handleVolumeChange} onTheme={setThemeId}
+  />;
+
   return (
     <div
       className="relative w-full h-full overflow-hidden"
@@ -569,6 +647,8 @@ export default function App() {
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Title Screen Overlay */}
+      {phase === 'title' && hasSaved && <button className="fixed top-4 right-4 z-50 rounded-xl px-4 py-2" style={{background: theme.uiSurface, color: theme.uiText}} onClick={handleResumeGame}>Tiếp tục ván</button>}
+
       {phase === 'title' && (
         <TitleOverlay
           theme={theme}
