@@ -41,6 +41,7 @@ import { CaroScene3D } from './three/CaroScene3D';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { useTouchLayout } from './platform/layout';
+import { setSystemBarTheme } from './platform/systemBars';
 import { MobileCaro, type MobilePanel } from './components/MobileCaro';
 import { feedback } from './platform/feedback';
 import { readSession, writeSession, readOptions, writeOptions, readRecords, saveRecord, newMatchId,
@@ -146,6 +147,7 @@ export default function App() {
   pieceStyleRef.current = pieceStyle;
 
   const theme = THEMES[themeId];
+  useEffect(() => { setSystemBarTheme(theme.isDark); }, [theme.isDark]);
   const lastMoveRecord =
     gameState.currentIndex >= 0 ? gameState.moves[gameState.currentIndex] : null;
 
