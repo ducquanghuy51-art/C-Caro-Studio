@@ -120,6 +120,8 @@ export default function App() {
 
   // AI worker status & match timer
   const [aiThinking, setAiThinking] = useState<boolean>(false);
+  const [aiRetry, setAiRetry] = useState(0);
+  const recordedResultRef = useRef('');
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(restored?.seconds ?? 0);
   const [viewport, setViewport] = useState<ViewportRect>({
     centerX: 0,
@@ -139,6 +141,8 @@ export default function App() {
   stateRef.current = gameState;
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
+  const blockingRef = useRef(false);
+  blockingRef.current = !!mobilePanel || historyOpen || customizeOpen;
   const aiThinkingRef = useRef(aiThinking);
   aiThinkingRef.current = aiThinking;
   const themeIdRef = useRef(themeId);
@@ -169,12 +173,12 @@ export default function App() {
 
   // Match timer (ticks only while actively playing)
   useEffect(() => {
-    if (phase !== 'playing' || gameState.win) return;
+    if (phase !== 'playing' || gameState.win || mobilePanel || historyOpen || customizeOpen) return;
     const id = window.setInterval(() => {
       setElapsedSeconds((s) => s + 1);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [phase, gameState.win]);
+  }, [phase, gameState.win, mobilePanel, historyOpen, customizeOpen]);
 
   useEffect(() => { writeOptions({mode: setupMode, difficulty: setupDifficulty, rule: setupRule}); },
     [setupMode, setupDifficulty, setupRule]);
@@ -189,10 +193,20 @@ export default function App() {
   }, [gameState, phase, elapsedSeconds]);
   useEffect(() => {
     if (!gameState.win || phase === 'title') return;
+    const key = matchIdRef.current + ':' + gameState.currentIndex + ':' + gameState.win.winner;
+    if (recordedResultRef.current === key) return;
+    recordedResultRef.current = key;
     setRecords(saveRecord({id: matchIdRef.current, winner: gameState.win.winner,
       moves: gameState.currentIndex + 1, seconds: elapsedSeconds, mode: gameState.mode,
       rule: gameState.rule, finishedAt: new Date().toISOString()}));
   }, [gameState.win, phase, elapsedSeconds]);
+
+  // Delay the result until the winning move is visible, and cancel it on navigation.
+  useEffect(() => {
+    if (phase !== 'playing' || !gameState.win || victoryModalDismissed || mobilePanel || historyOpen || customizeOpen) return;
+    const timer = window.setTimeout(() => setPhase('gameover'), 550);
+    return () => window.clearTimeout(timer);
+  }, [phase, gameState.win, victoryModalDismissed, mobilePanel, historyOpen, customizeOpen]);
 
   // Core move executor (used by human clicks and AI worker responses)
   const commitMove = useCallback((x: number, y: number) => {
@@ -208,12 +222,6 @@ export default function App() {
       feedback(next.mode === 'ai' && next.win.winner === next.aiPlayer ? 'loss' : 'win');
       caroAudio.playVictory();
       setVictoryModalDismissed(false);
-      // Brief 0.55s beat so player enjoys the laser beam & confetti before victory modal opens
-      window.setTimeout(() => {
-        if (stateRef.current.win) {
-          setPhase('gameover');
-        }
-      }, 550);
     } else if (next.threats.maxLevel > 0) {
       caroAudio.playThreatAlert(next.threats.maxLevel);
     }
@@ -230,12 +238,15 @@ export default function App() {
         const { requestId, x, y } = event.data;
         if (requestId !== aiReqIdRef.current) return; // stale request cancelled
         setAiThinking(false);
-        if (phaseRef.current === 'playing' && !stateRef.current.win) {
+        if (phaseRef.current === 'playing' && !blockingRef.current && !stateRef.current.win) {
           commitMove(x, y);
         }
       };
       worker.onerror = () => {
+        worker?.terminate();
+        workerRef.current = null;
         setAiThinking(false);
+        setAiRetry(n => n + 1);
       };
       workerRef.current = worker;
     } catch {
@@ -251,7 +262,7 @@ export default function App() {
   // Trigger AI move whenever it's AI's turn in an active game
   useEffect(() => {
     const isAITurn =
-      phase === 'playing' &&
+      phase === 'playing' && !mobilePanel && !historyOpen && !customizeOpen &&
       gameState.mode === 'ai' &&
       !gameState.win &&
       gameState.currentTurn === gameState.aiPlayer;
@@ -292,9 +303,10 @@ export default function App() {
 
     return () => {
       window.clearTimeout(delayId);
+      aiReqIdRef.current++;
     };
   }, [
-    phase,
+    phase, mobilePanel, historyOpen, customizeOpen, aiRetry,
     gameState.mode,
     gameState.win,
     gameState.currentTurn,
@@ -424,7 +436,7 @@ export default function App() {
   }, []);
 
   const handleTogglePause = useCallback(() => {
-    setPhase((p) => (p === 'paused' ? 'playing' : 'paused'));
+    setPhase((p) => p === 'paused' ? 'playing' : p === 'playing' ? 'paused' : p);
   }, []);
 
   const handleUndo = useCallback(() => {
@@ -481,13 +493,18 @@ export default function App() {
   }, []);
 
   const handleToggleMute = useCallback(() => {
-    const next = !muted;
+    const next = !caroAudio.isMuted();
+    if (!next && caroAudio.getVolume() <= 0) {
+      caroAudio.setVolume(0.7);
+      setVolume(0.7);
+    }
     caroAudio.setMuted(next);
     setMuted(next);
-  }, [muted]);
+  }, []);
 
   const handleVolumeChange = useCallback((val: number) => {
     caroAudio.setVolume(val);
+    if (val <= 0) caroAudio.setMuted(true);
     setVolume(val);
     setMuted(caroAudio.isMuted());
   }, []);
@@ -500,6 +517,7 @@ export default function App() {
   backRef.current = () => {
     if (mobilePanel) setMobilePanel(null);
     else if (historyOpen || customizeOpen) { setHistoryOpen(false); setCustomizeOpen(false); }
+    else if (phaseRef.current === 'gameover') { setVictoryModalDismissed(true); setPhase('playing'); }
     else if (phaseRef.current === 'playing') setPhase('paused');
     else if (phaseRef.current !== 'title') handleReturnTitle();
     else if (Capacitor.isNativePlatform()) void NativeApp.exitApp();
@@ -636,8 +654,8 @@ export default function App() {
     onStart={startWithOptions} onResume={handleResumeGame}
     onPlace={(x,y) => { const g = stateRef.current;
       if (phaseRef.current === 'playing' && !g.win && !(g.mode === 'ai' && g.currentTurn === g.aiPlayer)) commitMove(x,y); }}
-    onUndo={handleUndo} onJump={handleJumpToMove} onPause={handleTogglePause} onHome={handleReturnTitle}
-    onInspect={() => setPhase('playing')} onMute={handleToggleMute} onVolume={handleVolumeChange} onTheme={setThemeId}
+    onUndo={handleUndo} onJump={handleJumpToMove} onPause={handleTogglePause} onRestart={handleRestartMatch} onHome={handleReturnTitle}
+    onInspect={() => { setVictoryModalDismissed(true); setPhase('playing'); }} onMute={handleToggleMute} onVolume={handleVolumeChange} onTheme={setThemeId}
   />;
 
   return (

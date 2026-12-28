@@ -26,3 +26,36 @@ test('pan does not place; play, undo and resume', async ({page}) => {
   await page.getByRole('button',{name:'Trang chủ'}).click(); await page.reload();
   await page.getByRole('button',{name:'Tiếp tục'}).click(); await expect(page.getByText(/1 nước/)).toBeVisible();
 });
+
+test('home tools and gameplay toggles remain consistent', async ({page}) => {
+  await page.setViewportSize({width:1280,height:800}); await page.goto('/');
+  for (const name of ['Luật','Âm thanh','Giao diện','Kỷ lục']) {
+    await page.getByRole('button',{name,exact:true}).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.getByRole('button',{name:'Đóng'}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+  await page.getByRole('button',{name:'Hai người'}).click();
+  await page.getByRole('button',{name:'Ván mới'}).click();
+  const pause=page.getByRole('button',{name:'Tạm dừng'}), rect=(await pause.boundingBox())!;
+  await pause.click(); await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('Đã tạm dừng')).toBeVisible();
+  const resume=page.getByRole('button',{name:'Tiếp tục'}), next=(await resume.boundingBox())!;
+  expect(next.width).toBe(rect.width); expect(next.height).toBe(rect.height);
+  await resume.click(); await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button',{name:'Tắt âm thanh'}).click();
+  await expect(page.getByRole('button',{name:'Bật âm thanh'})).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button',{name:'Chơi lại'}).click();
+  await expect(page.getByRole('dialog',{name:'Chơi lại'})).toBeVisible();
+  await page.getByRole('button',{name:'Hủy'}).click();
+});
+test('settings freeze the match clock', async ({page}) => {
+  await page.setViewportSize({width:800,height:1280}); await page.goto('/');
+  await page.getByRole('button',{name:'Hai người'}).click();
+  await page.getByRole('button',{name:'Ván mới'}).click();
+  await page.getByRole('button',{name:'Lịch sử nước đi'}).click();
+  const clock=page.locator('.caro-clock span'), before=await clock.textContent();
+  await page.waitForTimeout(1300); await expect(clock).toHaveText(before!);
+  await page.getByRole('button',{name:'Đóng'}).click();
+});
