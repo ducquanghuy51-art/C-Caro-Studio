@@ -100,7 +100,7 @@ export const CaroBoard = forwardRef<BoardHandle, Props>(function CaroBoard({ gam
     });
     return () => cancelAnimationFrame(frame);
   }, [size, view, game, theme, colors, lastKey]);
-  const point = (e: React.PointerEvent<HTMLDivElement>): Point => {
+  const point = (e: {currentTarget: HTMLDivElement; clientX: number; clientY: number}): Point => {
     const r = e.currentTarget.getBoundingClientRect(); return {x:e.clientX-r.left,y:e.clientY-r.top};
   };
   const down = (e: React.PointerEvent<HTMLDivElement>) => {
